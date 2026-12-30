@@ -51,14 +51,16 @@ namespace StarCitizen
 
         private static string startingTitle;
         private static Brush startingBackground;
-        private static string passphrase; 
+        private static string passphrase;
+
+        private Contracts contractsWindow = new();
 
         public MainWindow()
         {
             InitializeComponent();
             SetupUi();
-            Connect();
             SetupFiles();
+            Connect();
         }
 
         private void SetupFiles()
@@ -91,6 +93,8 @@ namespace StarCitizen
             WindowStyle = WindowStyle.None;
             Topmost = true;
             startingTitle = Title;
+
+            contractsWindow.Show();
 
             Brush noBackground = Brushes.White.Clone();
             noBackground.Opacity = 0.65;
@@ -154,7 +158,6 @@ namespace StarCitizen
 
         private async void Connect()
         {
-
             try
             {
                 System.Diagnostics.Debug.WriteLine("Attempting to Connect");
@@ -180,7 +183,13 @@ namespace StarCitizen
                                 if (frame.Actor != null)
                                 {
                                     UpdateActorData(frame.Actor);
+
+                                    if (frame.Actor.State.TrackedContract != null)
+                                    {
+                                        contractsWindow.UpdateTrackedContract(frame.Actor.State.TrackedContract);
+                                    }
                                 }
+
 
                                 if (frame.Vehicle != null)
                                 {
@@ -261,7 +270,8 @@ namespace StarCitizen
 
         private float GetPercentNumber(double value)
         {
-            return (float)(Math.Round(value) * (value < 1.1 ? 100 : 1));
+            value *= value < 1.1 ? 100 : 1;
+            return (float)Math.Round(value);
         }
 
         private void CheckWarningStates(float value, Label label, WarningState state, Brush defaultColour)
