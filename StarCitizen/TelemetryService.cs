@@ -16,32 +16,21 @@ namespace StarCitizen
         {
             try
             {
-                channel = GrpcChannel.ForAddress(
-                    "http://127.0.0.1:2942");
+                channel = GrpcChannel.ForAddress("http://127.0.0.1:2942");
+                client = new GameTelemetryService.GameTelemetryServiceClient(channel);
 
-                client = new GameTelemetryService
-                    .GameTelemetryServiceClient(channel);
-
-                var headers = new Metadata
-            {
-                {
-                    "authorization",
-                    $"Bearer {passphrase}"
-                }
-            };
+                var headers = new Metadata { { "authorization", $"Bearer {passphrase}" } };
 
                 cancellation = new CancellationTokenSource();
-
-                onStatusChanged("Connecting...");
-
+                
                 using var stream = client.TelemetryStream(
                     new TelemetryStreamRequest(),
                     headers,
                     cancellationToken: cancellation.Token);
+                onStatusChanged("TelemetryStream");
 
-                IsConnected = true;
-                onStatusChanged("Connected!");
 
+                onStatusChanged("Connecting...");
                 while (await stream.ResponseStream.MoveNext(
                     cancellation.Token))
                 {
@@ -51,6 +40,11 @@ namespace StarCitizen
                     {
                         onFrameReceived(frame.Header?.Sequence ?? 0);
                         onTelemetryReceived(frame);
+
+                        if (!IsConnected)
+                        {
+                            IsConnected = true;
+                        }
                     }
                 }
             }
@@ -58,11 +52,11 @@ namespace StarCitizen
             {
                 IsConnected = false;
 
-                onStatusChanged(
-                    $"RPC Error: {ex.Status.Detail}");
+                onStatusChanged($"RPC Error: {ex.Status.Detail}");
             }
             catch (OperationCanceledException)
             {
+                IsConnected = false;
                 onStatusChanged("Disconnected");
             }
             catch (Exception ex)

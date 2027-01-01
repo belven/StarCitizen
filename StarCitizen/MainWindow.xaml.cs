@@ -1,4 +1,6 @@
-﻿using Sc.Game.Telemetry.V1;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using Sc.Game.Telemetry.V1;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -7,11 +9,13 @@ using System.Xml.Linq;
 
 namespace StarCitizen
 {
+    [SuppressMessage("ReSharper", "RedundantAssignment")]
     public partial class MainWindow
     {
-        static readonly string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        static readonly string dataDir = Path.Combine(appData, "BelvensStarCitizenApp");
-        static readonly string subsfile = Path.Combine(dataDir, "data.xml");
+        private static readonly string APP_DATA = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        // ReSharper disable once StringLiteralTypo
+        private static readonly string DATA_DIR = Path.Combine(APP_DATA, "BelvensStarCitizenApp");
+        private static readonly string DATA_FILE = Path.Combine(DATA_DIR, "data.xml");
 
         internal class WarningState
         {
@@ -49,37 +53,39 @@ namespace StarCitizen
         private static readonly WarningState OXYGEN_WARNING_STATE = new() { Threshold = 99, Colour = Brushes.Red };
         private static readonly WarningState DEFAULT_WARNING_STATE = new() { Threshold = 60, Colour = Brushes.Yellow };
 
-        private static string startingTitle;
-        private static Brush startingBackground;
-        private static string passphrase;
+        private static string? startingTitle;
+        private static Brush? startingBackground;
+        private static string passphrase = "";
 
-        private Contracts contractsWindow = new();
+        private readonly Contracts contractsWindow = new();
+
+        private Button? connectButton;
 
         public MainWindow()
         {
             InitializeComponent();
             SetupUi();
             SetupFiles();
-            Connect();
         }
 
         private void SetupFiles()
         {
-            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(DATA_DIR);
 
-            if (!File.Exists(subsfile))
+            if (!File.Exists(DATA_FILE))
             {
                 var doc = new XDocument(
+                    // ReSharper disable once StringLiteralTypo
                     new XElement("BelvensStarCitizenApp",
                         new XComment("This is your generated code from the in game menu"),
                         new XElement(PASSPHRASE_XML_PATH, "Unknown")
                     )
                 );
-                doc.Save(subsfile);
+                doc.Save(DATA_FILE);
             }
             else
             {
-                var doc = XDocument.Load(subsfile);
+                var doc = XDocument.Load(DATA_FILE);
                 passphrase = doc.Root?.Element(PASSPHRASE_XML_PATH)?.Value ?? "Unknown";
             }
         }
@@ -103,8 +109,25 @@ namespace StarCitizen
 
             MainGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
             MainGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            MainGrid.RowDefinitions.Add(new RowDefinition());
+
+            connectButton = CreateButton("Connect", 100, 20, (_, _) =>
+            {
+                telemetry.Disconnect();
+                Connect();
+            });
+            connectButton.Background = Brushes.Red;
+
+            var closeButton = CreateButton("X", 20, 20, (_, _) =>
+            {
+                Close();
+                contractsWindow.Close();
+            });
 
             var row = 0;
+            AddElementToGrid(MainGrid, connectButton, row, FIRST_COLUMN);
+            AddElementToGrid(MainGrid, closeButton, row++, SECOND_COLUMN);
+
             moneyLabel = CreateValueLabel(MainGrid, "Money", "N/A", row++);
             healthLabel = CreateValueLabel(MainGrid, "Health", "N/A", row++);
             hungerLabel = CreateValueLabel(MainGrid, "Hunger", "N/A", row++);
@@ -129,16 +152,37 @@ namespace StarCitizen
             defaultLabelColour = moneyLabel.Background;
         }
 
+        private static Button CreateButton(string buttonText, int width, int height, RoutedEventHandler handler)
+        {
+            Button closeButton = new()
+            {
+                Content = buttonText,
+                Width = width,
+                Height = height,
+            };
+            closeButton.Click += handler;
+            return closeButton;
+        }
+
         private Label CreateValueLabel(Grid grid, string labelText, string defaultValue, int row)
         {
-            grid.RowDefinitions.Add(new RowDefinition());
-            grid.Children.Add(AddLabelToGrid(labelText, row, FIRST_COLUMN, true));
-            var valueLabel = AddLabelToGrid(defaultValue, row, SECOND_COLUMN);
-            grid.Children.Add(valueLabel);
+            var valueLabel = CreateLabel(defaultValue);
+            AddElementToGrid(grid, CreateLabel(labelText, true), row, FIRST_COLUMN);
+            AddElementToGrid(grid, valueLabel, row, SECOND_COLUMN);
             return valueLabel;
         }
 
-        private static Label AddLabelToGrid(string text, int row, int col, bool isHeader = false)
+        private static void AddElementToGrid(Grid grid, UIElement element, int row, int col)
+        {
+            if (grid.RowDefinitions.Count <= row)
+            {
+                grid.RowDefinitions.Add(new RowDefinition());
+            }
+            SetGrid(element, row, col);
+            grid.Children.Add(element);
+        }
+
+        private static Label CreateLabel(string text, bool isHeader = false)
         {
             Label lbl = new()
             {
@@ -146,7 +190,6 @@ namespace StarCitizen
                 FontWeight = isHeader ? FontWeights.Bold : FontWeights.Normal,
                 FontSize = 14
             };
-            SetGrid(lbl, row, col);
             return lbl;
         }
 
@@ -154,6 +197,23 @@ namespace StarCitizen
         {
             Grid.SetRow(element, row);
             Grid.SetColumn(element, col);
+        }
+
+        private void OnFrameReceived(ulong sequence)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (!dataReceived)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Connect and data received frame: {sequence}\n");
+                    dataReceived = true;
+                }
+
+                if (telemetry.IsConnected && connectButton?.Background == Brushes.Red)
+                {
+                    connectButton.Background = Brushes.Green;
+                }
+            });
         }
 
         private async void Connect()
@@ -165,59 +225,9 @@ namespace StarCitizen
                 try
                 {
                     await telemetry.ConnectAsync(
-                        sequence =>
-                        {
-                            Dispatcher.Invoke(() =>
-                            {
-                                if (!dataReceived)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"Connect and data received frame: {sequence}\n");
-                                    dataReceived = true;
-                                }
-                            });
-                        },
-                        frame =>
-                        {
-                            Dispatcher.Invoke(() =>
-                            {
-                                if (frame.Actor != null)
-                                {
-                                    UpdateActorData(frame.Actor);
-
-                                    if (frame.Actor.State.TrackedContract != null)
-                                    {
-                                        contractsWindow.UpdateTrackedContract(frame.Actor.State.TrackedContract);
-                                    }
-                                }
-
-
-                                if (frame.Vehicle != null)
-                                {
-                                    isInShip = true;
-
-                                    if (frame.Vehicle.State == null) return;
-
-                                    var state = frame.Vehicle.State;
-
-                                    if (state.Flight != null)
-                                    {
-                                        UpdateFlightData(frame.Vehicle.State.Flight);
-                                    }
-                                }
-                                else
-                                {
-                                    isInShip = false;
-                                    SetFlightDataVisibility(false);
-                                }
-                            });
-                        },
-                        status =>
-                        {
-                            Dispatcher.Invoke(() =>
-                            {
-                                System.Diagnostics.Debug.WriteLine(status);
-                            });
-                        }, passphrase);
+                        OnFrameReceived,
+                        OnTelemetryReceived(),
+                        OnStatusChanged(), passphrase);
                 }
                 finally
                 {
@@ -228,6 +238,56 @@ namespace StarCitizen
             {
                 System.Diagnostics.Debug.WriteLine(e.Message);
             }
+        }
+
+        private Action<string> OnStatusChanged()
+        {
+            return status =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    System.Diagnostics.Debug.WriteLine(status);
+                });
+            };
+        }
+
+        private Action<TelemetryStreamResponse> OnTelemetryReceived()
+        {
+            return frame =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    if (frame.Actor != null)
+                    {
+                        UpdateActorData(frame.Actor);
+
+                        if (frame.Actor.State.TrackedContract != null)
+                        {
+                            contractsWindow.UpdateTrackedContract(frame.Actor.State.TrackedContract);
+                        }
+                    }
+
+
+                    if (frame.Vehicle != null)
+                    {
+                        isInShip = true;
+
+                        if (frame.Vehicle.State == null) return;
+
+                        var state = frame.Vehicle.State;
+
+                        if (state.Flight != null)
+                        {
+                            UpdateFlightData(frame.Vehicle.State.Flight);
+                        }
+                    }
+                    else
+                    {
+                        isInShip = false;
+                        SetFlightDataVisibility(false);
+                    }
+                });
+            };
         }
 
         private void UpdateActorData(ActorFrame actorData)
@@ -253,7 +313,7 @@ namespace StarCitizen
             var oxygenLevel = GetPercentNumber(actorDataVitals.Oxygen.Current);
             CheckWarningStates(oxygenLevel, oxygenLabel, OXYGEN_WARNING_STATE, defaultLabelColour);
             oxygenLabel.Content = GetPercentString(oxygenLevel);
-            
+
             var hungerCurrent = GetPercentNumber(actorDataVitals.Hunger.Current);
             CheckWarningStates(hungerCurrent, hungerLabel, DEFAULT_WARNING_STATE, defaultLabelColour);
             hungerLabel.Content = GetPercentString(hungerCurrent);
@@ -295,8 +355,8 @@ namespace StarCitizen
                 speedLabel.Content = $"{flightData.Instruments.Speed:F2} m/s";
                 cruiseControlLabel.Content = flightData.Settings.IfcsCruiseMode.Active;
                 landingGearStateLabel.Content = flightData.State.Gear;
-                
-                if(flightData.State.Gear == VehicleComponentDeploymentState.Deployed)
+
+                if (flightData.State.Gear == VehicleComponentDeploymentState.Deployed)
                 {
                     landingGearStateLabel.Background = Brushes.Yellow;
                 }
@@ -306,17 +366,17 @@ namespace StarCitizen
                 }
 
                 var hydroFuel = GetPercentNumber(flightData.Instruments.HydrogenFuel);
-                var quatumFuel = GetPercentNumber(flightData.Instruments.QuantumFuel);
+                var quantumFuel = GetPercentNumber(flightData.Instruments.QuantumFuel);
 
                 CheckWarningStates(hydroFuel, fuelLabel, DEFAULT_WARNING_STATE, defaultLabelColour);
-                CheckWarningStates(quatumFuel, fuelLabel, DEFAULT_WARNING_STATE, defaultLabelColour);
-                fuelLabel.Content = GetPercentString(hydroFuel) + ", " + GetPercentString(quatumFuel);
+                CheckWarningStates(quantumFuel, fuelLabel, DEFAULT_WARNING_STATE, defaultLabelColour);
+                fuelLabel.Content = GetPercentString(hydroFuel) + ", " + GetPercentString(quantumFuel);
 
                 var altitude = flightData.Instruments.Altitude;
 
                 altitudeLabel.Background = altitude < MIN_QUANTUM_ALTITUDE ? Brushes.Yellow : Brushes.Green;
 
-                altitudeLabel.Content = altitude > 0 ? altitude.ToString("#,##0") : "N/A";
+                altitudeLabel.Content = altitude > 0 ? altitude.ToString("#,##0", CultureInfo.InvariantCulture) : "N/A";
             }
             else
             {
